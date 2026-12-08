@@ -148,8 +148,8 @@ async function captureSessionKey (byId) {
         ok: true,
         json: () => Promise.resolve({
           config: {
-            enabled: true, translateErrors: true, autoTranslate: true,
-            foldOriginal: false, horizonRows: 0, targetLanguage: 'zh-CN',
+            enabled: true, translateErrors: true,
+            targetLanguage: 'zh-CN',
           },
         }),
       })

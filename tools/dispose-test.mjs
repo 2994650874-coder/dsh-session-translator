@@ -157,7 +157,7 @@ console.log('dispose-test: translator lifecycle')
   ok('apply registers effects', c.effects.length >= 2, 'effects=' + c.effects.length + ' (locale + translator)')
   ok('observer connected on document.body', s.observersAlive === 1, JSON.stringify(s))
   ok('poll timer armed', s.timersPoll === 1, JSON.stringify(s))
-  ok('listeners attached (click x2 + scroll + visibilitychange)', s.listenersAlive === 4, JSON.stringify(s))
+  ok('listeners attached (click + visibilitychange)', s.listenersAlive === 2, JSON.stringify(s))
   ok('locale.subscribe called', c.localeCalls.subscribe === 1, String(c.localeCalls.subscribe))
 
   // run the disposer the effect returned
@@ -212,13 +212,13 @@ console.log('dispose-test: translator lifecycle')
   c.apply()
   const third = c.stats()
   ok('apply after disposer does not stack (startTranslator self-defends)',
-     third.observersAlive === 1 && third.listenersAlive === 4 && third.timersPoll === 1,
+     third.observersAlive === 1 && third.listenersAlive === 2 && third.timersPoll === 1,
      JSON.stringify(third))
   ok('stopTranslator exists', /function stopTranslator\(owner\) \{/.test(src))
   ok('stopTranslator disconnects the observer', /translator\.observer\.disconnect\(\)/.test(src))
   ok('stopTranslator clears syncTimer', /clearTimeout\(translator\.syncTimer\)/.test(src))
   ok('stopTranslator clears pollTimer', /clearInterval\(translator\.pollTimer\)/.test(src))
-  ok('stopTranslator removes the scroll listener', /removeEventListener\('scroll', scheduleSync/.test(src))
+  ok('stopTranslator removes the click listener', /removeEventListener\('click', onErrorPanelClick, true\)/.test(src))
   ok('stopTranslator resets started', /translator\.started = false/.test(src))
   ok('apply wraps start in ctx.effect', /ctx\.effect\(\(\) => \{/.test(src))
   ok('effect returns the disposer', /return \(\) => stopTranslator\(owner\)/.test(src))

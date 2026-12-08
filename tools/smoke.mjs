@@ -46,8 +46,6 @@ async function test(name, fn) {
 
 const BASE_CONFIG = {
   enabled: true,
-  autoTranslate: true,
-  liveTranslate: false,
   targetLanguage: 'zh-CN',
   provider: '',
   model: '',
@@ -58,7 +56,6 @@ const BASE_CONFIG = {
   concurrency: 2,
   cacheEntries: 100,
   skipMostlyChinese: true,
-  fontSizePx: 13,
   // [PATCH 2026-10-19 fallback-route] 备用路由默认关闭，测试按需覆盖。
   fallbackProvider: '',
   fallbackModel: '',
@@ -389,7 +386,7 @@ process.stdout.write('config + store\n')
 await test('normalizeConfig fills defaults and drops unknown keys', () => {
   const config = normalizeConfig({ enabled: false, nope: 1 })
   assert.equal(config.enabled, false)
-  assert.equal(config.autoTranslate, DEFAULT_CONFIG.autoTranslate)
+  assert.equal(config.translateErrors, DEFAULT_CONFIG.translateErrors)
   assert.equal('nope' in config, false)
   assert.deepEqual(Object.keys(config).sort(), Object.keys(DEFAULT_CONFIG).sort())
 })
@@ -399,14 +396,12 @@ await test('normalizeConfig clamps numbers and rejects unknown languages', () =>
     maxChunkChars: 999999,
     concurrency: 0,
     timeoutMs: -5,
-    fontSizePx: 99,
     targetLanguage: 'klingon',
     provider: '  deepseek  ',
   })
   assert.equal(config.maxChunkChars, 20000)
   assert.equal(config.concurrency, 1)
   assert.equal(config.timeoutMs, 5000)
-  assert.equal(config.fontSizePx, 18)
   assert.equal(config.targetLanguage, 'zh-CN')
   assert.equal(config.provider, 'deepseek')
 })
@@ -454,10 +449,10 @@ await test('a bare config document is accepted (no version envelope)', () => {
   const home = mkdtempSync(join(tmpdir(), 'session-translator-'))
   try {
     const store = createConfigStore({ home })
-    store.save({ ...DEFAULT_CONFIG, fontSizePx: 15 })
-    const bare = JSON.stringify({ fontSizePx: 16 })
+    store.save({ ...DEFAULT_CONFIG, maxInputChars: 15000 })
+    const bare = JSON.stringify({ maxInputChars: 16000 })
     writeFileSync(store.path, bare, 'utf8')
-    assert.equal(store.load().config.fontSizePx, 16)
+    assert.equal(store.load().config.maxInputChars, 16000)
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
