@@ -357,7 +357,7 @@ dsh-session-translator/
 
 ## Version History
 
-**Current version `0.2.2`, aligned with the official DSH release number.**
+**Current version `0.2.2-1`, aligned with the official DSH release number.**
 
 Versioning rules:
 
