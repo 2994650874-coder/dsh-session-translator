@@ -501,8 +501,21 @@ function settingsHtml() {
       if (trigger === undefined) {
         log('model dropdown trigger found', false, 'no button showing ' + SQUASH_FIRST_ID)
       } else {
+        // [PATCH 2026-12-08 dropdown-float] 展开必须是浮层：不能撑高卡片/页面。
+        var rootBefore = document.getElementById('root').offsetHeight
+        var cardBefore = trigger.closest('section') === null ? 0 : trigger.closest('section').offsetHeight
         trigger.click()
         await new Promise(function (resolve) { setTimeout(resolve, 250) })
+        var rootAfter = document.getElementById('root').offsetHeight
+        var cardAfter = trigger.closest('section') === null ? 0 : trigger.closest('section').offsetHeight
+        log('opening the dropdown does not grow the page', rootAfter === rootBefore,
+          'root ' + rootBefore + ' -> ' + rootAfter)
+        log('opening the dropdown does not grow its card', cardBefore === 0 || cardAfter === cardBefore,
+          'card ' + cardBefore + ' -> ' + cardAfter)
+        var menuFloat = Array.prototype.slice.call(document.querySelectorAll('#root [style]'))
+          .filter(function (el) { return getComputedStyle(el).overflowY === 'auto' && getComputedStyle(el).position === 'absolute' })[0]
+        log('the dropdown menu is an absolute overlay', menuFloat !== undefined,
+          menuFloat === undefined ? 'no absolute scrollable menu found' : getComputedStyle(menuFloat).position)
         var optionButtons = Array.prototype.slice.call(document.querySelectorAll('#root button'))
           .filter(function (b) {
             var text = b.textContent.trim()
