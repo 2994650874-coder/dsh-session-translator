@@ -279,7 +279,7 @@ console.log('dispose-test: translator lifecycle')
   ok('startTranslator returns the run id', /return translator\.runId/.test(src))
   ok('stopTranslator accepts an owner', /function stopTranslator\(owner\)/.test(src))
   ok('stopTranslator ignores a stale owner', /owner !== translator\.runId\) return false/.test(src))
-  ok('the effect passes its owner through', /const owner = startTranslator\(locale\)/.test(src))
+  ok('the effect passes its owner through', /const owner = startTranslator\(locale,/.test(src))
   ok('the disposer forwards the owner', /stopTranslator\(owner\)/.test(src))
 }
 

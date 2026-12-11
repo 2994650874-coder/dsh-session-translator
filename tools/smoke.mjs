@@ -9,7 +9,7 @@
  * Run: node tools/smoke.mjs
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
@@ -26,7 +26,7 @@ const { cleanTranslation, createTranslationEngine, translationSystemPrompt } = a
   pathToFileURL(join(lib, 'engine.js')).href
 )
 const { DEFAULT_CONFIG, normalizeConfig } = await import(pathToFileURL(join(lib, 'config.js')).href)
-const { configFilePath, createConfigStore, resolveDshHome } = await import(
+const { configFilePath, createConfigStore, createSessionCache, resolveDshHome } = await import(
   pathToFileURL(join(lib, 'store.js')).href
 )
 
@@ -453,6 +453,29 @@ await test('a bare config document is accepted (no version envelope)', () => {
     const bare = JSON.stringify({ maxInputChars: 16000 })
     writeFileSync(store.path, bare, 'utf8')
     assert.equal(store.load().config.maxInputChars, 16000)
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+await test('the translation cache follows a moved session and never recreates a deleted session', () => {
+  const home = mkdtempSync(join(tmpdir(), 'session-translator-move-'))
+  try {
+    const session = 'session-a'
+    const original = join(home, 'sessions', 'before', session)
+    const moved = join(home, 'sessions', 'after', session)
+    mkdirSync(original, { recursive: true })
+    mkdirSync(dirname(moved))
+    const cache = createSessionCache({ home })
+    assert.equal(cache.put(session, 'first', { translation: '已有译文' }), true)
+    renameSync(original, moved)
+    assert.equal(cache.get(session, 'first')?.translation, '已有译文')
+    assert.equal(cache.put(session, 'second', { translation: '新增译文' }), true)
+    assert.equal(createSessionCache({ home }).get(session, 'second')?.translation, '新增译文')
+    assert.equal(existsSync(original), false)
+    rmSync(moved, { recursive: true })
+    assert.equal(cache.put(session, 'late', { translation: '迟到译文' }), false)
+    assert.equal(existsSync(moved), false)
   } finally {
     rmSync(home, { recursive: true, force: true })
   }

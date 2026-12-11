@@ -44,7 +44,7 @@ When working with reasoning models such as DeepSeek, GLM, or Gemini, chain-of-th
 >
 > - **Zero dependency on DSH internals**: not a single `@deepseek-ai/*` import in the repository, and `dependencies` is empty. When DSH restructures its internals, other plugins die with `import failed` — this one keeps running.
 > - **No render-tree surgery**: it claims no slot and replaces no official component; it only appends its own DOM node next to the thinking block. Worst case after a DSH UI change is that the translation quietly stops appearing, never a broken chat interface.
-> - **No session-data writes**: it does not write session logs, does not appear in trajectory views, and does not touch the KV cache or context compaction. Your context window stays byte-for-byte what it was before installing.
+> - **Switch to the original at any time.** Reasoning, Trajectory context and tool descriptions can display translations in place. Session logs retain the original text.
 > - **No leftovers**: the translation cache lives inside each session's own folder, so uninstalling the plugin or deleting a session removes it. There is no orphaned file in a third-party directory.
 > - **Compatibility**: verified on DSH Desktop 0.2.1-rc.3, but it only uses three stable APIs (`webServer`, `slots`, `locale`) and needed no change from the rc era through 0.2.1.
 >
@@ -95,6 +95,10 @@ dsh plugin --profile desktop remove dsh-session-translator
 Configuration files stored under the storages directory are preserved upon removal.
 
 ## How It Works
+
+In DSH Desktop `0.2.2-rc.5`, select a text context record in Trajectory and click **Translate** above Overview or Preview. The translation appears in the same body, and the button switches between the original and translated text. The feature shares the plugin's model, target language, and per-session cache. Raw content, source, attachments, and exports use the original session data.
+
+For a tool record, click **Translate description** above Overview or Schema to toggle the description captured for that call. Both tabs share the translation and the parameter tree displays the original definition.
 
 1. **Inline Display**: Expanding any thinking block renders the translated text directly beneath the original reasoning text. The panel features a vertical border on the left, an informational header indicating the model used, cache status, and response latency, and three action controls: `重新翻译` (Retranslate), `复制` (Copy), and `收起` (Collapse).
 2. **Trigger Rules**:
@@ -170,16 +174,9 @@ The plugin consists of two runtime boundaries:
   - `POST /dsh-session-translator/test` — primary / fallback route connectivity check
   - `POST /dsh-session-translator/cache/clear` — clear the server cache
   Translations are dispatched via DSH's internal `ctx.llm.stream()`, reusing existing credentials and model profiles configured in DSH; when the Provider is an `http(s)://` endpoint the plugin talks to that Ollama's OpenAI-compatible API (`/v1/chat/completions`) directly, so a local model needs zero configuration. External and non-loopback requests are blocked.
-- **Browser Client (`lib/client.js`)**: Watches the active chat container using `MutationObserver`, anchors thinking blocks using the stable `data-variant="think"` attribute (with fallback class names), and mounts translation views directly into the DOM tree.
+- **Browser Client (`lib/client.js`)** renders reasoning translations in DSH's `conversation.chat.reasoning.body` slot. Trajectory and error translation use separate UI bindings and state. Trajectory reads the selected record, displays the translation on demand, and restores the original view when it detaches.
 
-Why not use official slots: DSH does not offer a dedicated slot for individual thinking segments. Overriding `conversation.chat.node` would discard the entire assistant renderer. Lightweight DOM augmentation provides stable attachment without platform side-effects.
-
-Four guarantees follow:
-
-1. **Zero Session Mutation**: Translation outputs are never written to conversation records, trajectory views, KV caches, or context compression pipelines. Your context window stays byte-for-byte what it was before installing.
-2. **Complete Cleanliness**: Disabling or removing the plugin restores the vanilla UI instantly.
-3. **Safe Degradation**: If DSH updates its DOM structure in future versions, the plugin fails silently without breaking chat interactions.
-4. **Version-proof**: it uses exactly three DSH APIs — `webServer` (route registration), `slots` (one settings card), and `locale` (zh/en strings). All three are stable surfaces, and every call is guarded by a `typeof === 'function'` check so a missing service silently skips that feature. It neither statically imports DSH internal packages nor reads or writes the DSH session-log format, so format migrations like v3 → v4 are none of its business.
+The Trajectory integration targets DSH Desktop `0.2.2-rc.5`. The original view remains available when the inspected layout changes or the matching text is unavailable. Tool descriptions come from the Schema captured for each call.
 
 ### Why the translation cache cannot pollute a session
 
@@ -189,7 +186,7 @@ DSH's own session log is named `session.v4.jsonl.zstd` (or `session.v4.jsonl` un
 
 Moreover, reading a session opens exactly the one file that survived that filter — the directory is not enumerated. So the ~700 KB cache is invisible to both you and the model: it is only the plugin's own scratchpad.
 
-Deleting the session removes the cache with it. Nothing is left behind.
+Reasoning, errors and Trajectory share this file. Trajectory has its own cache key prefix. The plugin rediscovers a moved session directory, and deleting the directory removes its disk cache.
 
 ## Code Map & Reading Path
 
@@ -201,7 +198,7 @@ Deleting the session removes the cache with it. Nothing is left behind.
 |---|---|---|
 | `lib/index.js` | ~617 | **Host entry point**. Registers the eight same-origin routes, owns the config, builds the engine, assembles `statePayload`. |
 | `lib/engine.js` | ~602 | **Translation engine**. Chunking → concurrency gate → model call → cache. Fallback route, silence watchdog and probe mode live here. |
-| `lib/client.js` | ~2223 | **Browser half**. Two parties: the translation panels (DOM augmentation) and the settings panel (React). |
+| `lib/client.js` | — | **Browser half**. Reasoning, Trajectory and error translation, plus the settings panel. |
 | `lib/text.js` | ~158 | **Pure functions**. Chunking, boundary clipping, script detection, token estimation. No side effects, easiest to test. |
 | `lib/config.js` | ~102 | Defaults plus `normalizeConfig` validation and clamping. |
 | `lib/store.js` | ~263 | Atomic read/write for the config file and the session-level translation cache. |
@@ -216,23 +213,12 @@ Deleting the session removes the cache with it. Nothing is left behind.
 | add a backend route | `ROUTES` plus the `route()` calls in `index.js` |
 | chunking / clipping / Chinese detection | `text.js` |
 | fallback route, watchdog, retry policy | `callModel()` and `translate()` in `engine.js` |
-| translation panel rendering and interaction | the `inline translator` section of `client.js` (around L ~320) |
+| reasoning, Trajectory and error translations | `TranslationBody()`, `createTrajectoryTranslation()` and `syncErrorPanels()` in `client.js` |
 | config defaults / allowed ranges | `DEFAULT_CONFIG` and `NUMBER_BOUNDS` in `config.js` |
-
-### The four sections of `lib/client.js`
-
-The largest file is divided by banner comments into four sections:
-
-| Section | Starts at | Contents |
-|---|---|---|
-| utilities | L~274 | Session key, hashing, HTTP wrappers, browser-side cache |
-| inline translator | L~320 | Translation panels: DOM observer, thinking-block lookup, panel injection, selection protection, live streaming |
-| settings UI | L~1030 | Settings panel: `createSection()`, `Dropdown`, `NumberInput`, the six cards |
-| wiring | L~2136 | `apply(ctx)`: locale registration, sessions binding, slot mounting |
 
 ### Invariants (read before editing)
 
-1. **The original text is never modified.** The plugin only inserts nodes into the DOM; it never touches session records, trajectory views or the KV cache.
+1. **The session log keeps the original text.** The UI switches between the original and the translation, and translation files are stored separately.
 2. **The panel is draft-based with explicit save.** `edit()` only mutates the local draft; `saveAll()` is the single path to disk.
 3. **`group()` children may contain arrays** (the return value of `.map()`). Flatten them before attaching keys, or React renders an object and the whole page goes blank.
 4. **Disable thinking with `reasoningEffort: 'off'`**, not `purpose`. DSH's `purpose` only affects a `compaction` header.
@@ -241,10 +227,8 @@ The largest file is divided by banner comments into four sections:
 ### Verify after editing
 
 ```bash
-node tools/smoke.mjs              # 60: chunking, cache, concurrency, fallback, clamping
-node tools/select-safe-test.mjs   # 11: idempotent panel writes, selection protection
-node tools/dispose-test.mjs       # 40: resource lifecycle, disposer ownership
-node tools/host-integration.mjs   # 17: routes, config persistence, loopback guard
+npm test
+node tools/trajectory-test.mjs   # in-place views, call attribution, cache mode, errors and disposal
 ```
 
 All three must be green before committing. `browser-check.mjs` needs a real browser and fails in browserless environments.
@@ -357,7 +341,7 @@ dsh-session-translator/
 
 ## Version History
 
-**Current version `0.2.2-1`, aligned with the official DSH release number.**
+**Current version `0.2.2-3`, aligned with the official DSH release number.**
 
 Versioning rules:
 
@@ -387,10 +371,15 @@ Versioning rules:
 | `0.2.1-5` | 2026-11-01 | Reveal | The translation no longer lands as one block: it is laid down frame by frame, so the text visibly flows into place. Duration scales with the newly revealed characters and stays inside 260ms–1.1s. Copying, selecting or retrying mid-reveal still yields the finished translation, and a timer fallback guarantees the last characters land even when rAF is throttled in a background tab. |
 | `0.2.1-6` | 2026-11-01 | Fold animation | The translation no longer vanishes in one frame: it collapses into the pill continuously (220ms), keeping multi-line layout while the lines are clipped one by one instead of snapping to a single line first. A block the reader closed by hand is latched and never reopened by the turn rule or by turning the setting off. Collapsing mid-reveal lands the finished text, so reopening never shows half a sentence. |
 | `0.2.2` | 2026-11-06 | Follow official | Base version follows DSH official `0.2.2-rc.1`; local fourth component reset to zero. Same behavior as `0.2.1-7`, no code behavior changes. |
+| `0.2.2-3` | 2026-12-11 | Trajectory translation | Translate context and tool Schema descriptions in place. Translations move with the session directory. |
 
 ## Changelog (maintained fork)
 
 > This repository is a maintained fork of [Eyeing0721/dsh-cot-en2cn](https://github.com/Eyeing0721/dsh-cot-en2cn).
+
+### 2026-12-11
+
+- Translate individual context records and tool descriptions in Trajectory. Both supported tabs reuse the same translation. The cache follows session directory moves, source fences are preserved, and incompatible translations leave the original material visible.
 
 ### 2026-11-01
 

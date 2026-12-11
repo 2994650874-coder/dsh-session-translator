@@ -13,7 +13,7 @@
  * Run: node tools/host-integration.mjs
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -28,7 +28,7 @@ const home = mkdtempSync(join(tmpdir(), 'session-translator-host-'))
 process.env.DSH_HOME = home
 
 const plugin = await import(pathToFileURL(join(lib, 'index.js')).href)
-const { createConfigStore } = await import(pathToFileURL(join(lib, 'store.js')).href)
+const { createConfigStore, createSessionCache, sessionCacheKey } = await import(pathToFileURL(join(lib, 'store.js')).href)
 
 let passed = 0
 let failed = 0
@@ -50,8 +50,12 @@ async function test(name, fn) {
 function createFakeLlm() {
   const calls = []
   let failure = null
+  let reply = core => `[中文] ${core}`
   return {
     calls,
+    replyWith(fn) {
+      reply = fn
+    },
     failWith(error) {
       failure = error
     },
@@ -67,7 +71,7 @@ function createFakeLlm() {
       if (failure !== null) throw failure
       const core = request.messages[0].content[0].text
       yield { type: 'block-start', index: 0, blockType: 'text' }
-      yield { type: 'text-delta', index: 0, text: `[中文] ${core}` }
+      yield { type: 'text-delta', index: 0, text: reply(core) }
       yield { type: 'finish', reason: { kind: 'stop' } }
     },
   }
@@ -530,6 +534,37 @@ await test('no route is registered when webServer is absent', async () => {
   }
   await plugin.apply(ctx)
   assert.equal(captured.length, 0)
+})
+
+await test('trajectory retries old incompatible disk entries and leaves new incompatible text off disk', async () => {
+  await call(routes, '/dsh-session-translator/config', {
+    method: 'PUT', body: { section: { provider: 'fake', model: 'fake-1' } },
+  })
+  const sessionKey = 'session-audit-fixture'
+  mkdirSync(join(home, 'sessions', 'fixture', sessionKey), { recursive: true })
+  const cache = createSessionCache({ home })
+  const keyOf = source => sessionCacheKey('fake', 'fake-1', 'context-v1:zh-CN', source)
+  function translate(text) {
+    return call(routes, '/dsh-session-translator/translate', {
+      method: 'POST', body: { mode: 'context', text, sessionKey },
+    })
+  }
+  const firstSource = 'The title is rendered above the description.'
+  llm.replyWith(() => '说明\n附加行')
+  try {
+    const first = await translate(firstSource)
+    assert.equal(first.status, 502)
+    assert.equal(cache.get(sessionKey, keyOf(firstSource)), undefined)
+  } finally {
+    llm.replyWith(core => `[中文] ${core}`)
+  }
+  const secondSource = 'Read the existing tool description.'
+  cache.put(sessionKey, keyOf(secondSource), { translation: '译文 ![image][reference]' })
+  const second = await translate(secondSource)
+  assert.equal(second.status, 200)
+  assert.equal(second.json.translation, `[中文] ${secondSource}`)
+  assert.equal(second.json.sessionCached, undefined)
+  assert.equal((await translate(secondSource)).json.sessionCached, true)
 })
 
 rmSync(home, { recursive: true, force: true })
