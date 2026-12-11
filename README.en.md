@@ -178,6 +178,12 @@ The plugin consists of two runtime boundaries:
 
 The Trajectory integration targets DSH Desktop `0.2.2-rc.5`. The original view remains available when the inspected layout changes or the matching text is unavailable. Tool descriptions come from the Schema captured for each call.
 
+### Translation entry point
+
+Reasoning, error notices, Trajectory, and settings trials share `requestTranslation()` and `POST /dsh-session-translator/translate`. The browser joins matching in-flight requests by text, session, mode, configuration, and retry intent. The host engine handles chunking, cache, concurrency, and fallback. `llmFacade` calls the configured provider.
+
+Settings trials use the current draft and a temporary engine. The draft and the result belong to that trial. Route health checks use `/test` with the same engine and provider adapter and exercise only the primary or fallback route the user selected.
+
 ### Why the translation cache cannot pollute a session
 
 This is the most natural suspicion, so here is the detail. The cache file is named `session-translator-translations.json` and sits inside the session directory.
@@ -380,6 +386,7 @@ Versioning rules:
 ### 2026-12-11
 
 - Translate individual context records and tool descriptions in Trajectory. Both supported tabs reuse the same translation. The cache follows session directory moves, source fences are preserved, and incompatible translations leave the original material visible.
+- Settings trials share the translation entry point and use the draft model. Error translation state follows its session and configuration, and late responses can update only their original error row.
 
 ### 2026-11-01
 

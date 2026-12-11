@@ -39,7 +39,7 @@ class Element {
 
 const client = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8').replace(
   '    return module.exports\n',
-  '    return { createTrajectoryTranslation, trajectoryContextParts, translator }\n',
+  '    return { createTrajectoryTranslation, trajectoryContextParts, translator, requestTranslation, beginErrorTranslation, errorTranslationTarget }\n',
 )
 const pending = []
 const document = { createElement: () => new Element(), panels: [], querySelectorAll() { return this.panels } }
@@ -204,6 +204,48 @@ adapter.dispose()
 assert.equal(toolbar(), undefined)
 assert.equal(translated(), undefined)
 
+const entry = pending.length
+const requestText = 'Shared translation request fixture.'
+const normal = api.requestTranslation(requestText, { sessionKey: 'session-A' })
+const duplicate = api.requestTranslation(requestText, { sessionKey: 'session-A' })
+const otherSession = api.requestTranslation(requestText, { sessionKey: 'session-B' })
+const retry = api.requestTranslation(requestText, { sessionKey: 'session-A', force: true })
+const context = api.requestTranslation(requestText, { sessionKey: 'session-A', mode: 'context' })
+const draft = { provider: 'mock', model: 'draft-fixture', targetLanguage: 'ja' }
+const trial = api.requestTranslation(requestText, { sessionKey: 'session-A', force: true, config: draft })
+assert.equal(normal, duplicate)
+assert.deepEqual(pending.slice(entry).map(request => request.body), [
+  { text: requestText, sessionKey: 'session-A' },
+  { text: requestText, sessionKey: 'session-B' },
+  { text: requestText, sessionKey: 'session-A', force: true },
+  { text: requestText, sessionKey: 'session-A', mode: 'context' },
+  { text: requestText, sessionKey: '', force: true, config: draft },
+])
+pending.slice(entry).forEach(request => request.finish({ translation: '测试译文' }))
+await Promise.all([normal, otherSession, retry, context, trial])
+
+const errorRow = new Element()
+errorRow.closest = () => session
+const errorMessage = { textContent: 'The first provider failed.' }
+errorRow.querySelector = () => errorMessage
+const errorPanel = { dataset: {}, isConnected: true, previousElementSibling: errorRow }
+const errorParts = new Map(['body', 'meta', 'status', 'error'].map(role => [role, new Element()]))
+errorPanel.querySelector = selector => errorParts.get(/\[data-role="([^"]+)"\]/.exec(selector)?.[1]) ?? null
+const errorEntry = pending.length
+const originalError = errorMessage.textContent
+api.beginErrorTranslation(errorPanel, originalError, api.errorTranslationTarget(errorRow, originalError))
+assert.equal(pending[errorEntry].body.sessionKey, 'session-A')
+errorMessage.textContent = 'The second provider failed.'
+pending[errorEntry].finish({ translation: '过期的报错翻译' })
+await nextTurn()
+assert.equal(errorParts.get('body').hidden, true, 'a reused row must reject a stale response before reconciliation')
+const nextError = errorMessage.textContent
+api.beginErrorTranslation(errorPanel, nextError, api.errorTranslationTarget(errorRow, nextError))
+pending[errorEntry + 1].finish({ translation: '当前的报错翻译' })
+await nextTurn()
+assert.equal(errorParts.get('body').textContent, '当前的报错翻译')
+assert.equal(errorParts.get('body').hidden, false)
+
 const calls = []
 const engine = createTranslationEngine({
   getConfig: () => DEFAULT_CONFIG,
@@ -220,4 +262,4 @@ await engine.translate(engineText, { contextMode: true })
 await engine.translate(engineText, { contextMode: true })
 assert.equal(calls.length, 2, 'context and reasoning must have distinct engine cache entries')
 assert.match(calls[1].system, /待翻译的原文/)
-console.log('Trajectory context, tool descriptions, views, failure, lifecycle, and cache checks passed')
+console.log('Trajectory, unified requests, stale error results, lifecycle, and cache checks passed')

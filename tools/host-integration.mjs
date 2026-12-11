@@ -536,9 +536,45 @@ await test('no route is registered when webServer is absent', async () => {
   assert.equal(captured.length, 0)
 })
 
+await test('a draft trial can use an unset saved route and bypasses existing session translations', async () => {
+  const sessionKey = 'session-draft-fixture'
+  mkdirSync(join(home, 'sessions', 'fixture', sessionKey), { recursive: true })
+  const cache = createSessionCache({ home })
+  const text = 'This is a trial translation sample for the configured model.'
+  const savedKey = sessionCacheKey('fake', 'fake-1', 'zh-CN', text)
+  const draftKey = sessionCacheKey('fake', 'fake-1', 'ja', text)
+  const trial = () => call(routes, '/dsh-session-translator/translate', {
+    method: 'POST', body: { text, sessionKey, config: { enabled: true, provider: 'fake', model: 'fake-1', targetLanguage: 'ja' } },
+  })
+  await call(routes, '/dsh-session-translator/config', {
+    method: 'PUT', body: { section: { enabled: false, provider: '', model: '', targetLanguage: 'zh-CN' } },
+  })
+  const before = llm.calls.length
+  const first = await trial()
+  assert.equal(first.status, 200)
+  assert.equal(first.json.skipped, null)
+  assert.equal(llm.calls.length, before + 1)
+  assert.equal(llm.calls.at(-1).targetLanguage, 'ja')
+  const stillSaved = await call(routes, '/dsh-session-translator/state')
+  assert.equal(stillSaved.json.config.enabled, false)
+  assert.equal(stillSaved.json.config.model, '')
+  assert.equal(cache.get(sessionKey, draftKey), undefined)
+
+  await call(routes, '/dsh-session-translator/config', {
+    method: 'PUT', body: { section: { enabled: true, provider: 'fake', model: 'fake-1', targetLanguage: 'zh-CN' } },
+  })
+  cache.put(sessionKey, savedKey, { translation: '既有会话译文' })
+  const second = await trial()
+  assert.equal(second.status, 200)
+  assert.equal(second.json.sessionCached, undefined)
+  assert.equal(llm.calls.length, before + 2)
+  assert.equal(cache.get(sessionKey, draftKey), undefined)
+  assert.equal(cache.get(sessionKey, savedKey).translation, '既有会话译文')
+})
+
 await test('trajectory retries old incompatible disk entries and leaves new incompatible text off disk', async () => {
   await call(routes, '/dsh-session-translator/config', {
-    method: 'PUT', body: { section: { provider: 'fake', model: 'fake-1' } },
+    method: 'PUT', body: { section: { enabled: true, provider: 'fake', model: 'fake-1', targetLanguage: 'zh-CN' } },
   })
   const sessionKey = 'session-audit-fixture'
   mkdirSync(join(home, 'sessions', 'fixture', sessionKey), { recursive: true })
